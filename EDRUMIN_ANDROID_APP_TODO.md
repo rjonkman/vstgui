@@ -175,12 +175,26 @@ only the Android port backend is new. References: `AF_Trash/AF_ios_MIDI_manager.
 `AF_ANDROID_MIDI_Device_Manager.h` (Phase B stub, already instantiated by
 `AF_App_Common.h:34`).
 
-- [ ] Kotlin JNI MIDI backend (harness app first, then the production shell):
-      `MidiManager` enumeration filtered by product name ("eDRUMin" — the MIDI API
-      exposes no VID/PID; device color/identity rides in the SysEx header byte),
-      `openDevice` → `openPorts` (1 IN + 1 OUT per device), input callback → JNI →
-      C++ (`AttachCurrentThread` pattern), send path C++ → JNI →
-      `MidiOutputPort.send`. MIDI needs **no runtime permission** on Android.
+- [x] Kotlin/Java JNI MIDI backend (harness app first, then the production
+      shell): `MidiManager` enumeration filtered by product name ("eDRUMin" —
+      the MIDI API exposes no VID/PID; device color/identity rides in the SysEx
+      header byte), `openDevice` → `openPorts` (1 IN + 1 OUT per device),
+      input callback → JNI → C++ (`AttachCurrentThread` pattern), send path
+      C++ → JNI → `MidiOutputPort.send`. MIDI needs **no runtime permission**
+      on Android.
+      Done (2026-12-20): `EdruminMidiBridge.java` (Java, harness app) +
+      JNI exports in `edrumin/edrumin_app_services.cpp`. API details verified
+      against `android-37.0/android.jar` and AOSP sources — note the naming is
+      inverted: device→app data arrives on **`MidiOutputPort`** via a
+      connected `MidiReceiver.onSend()` (we never call anything on it;
+      `MidiSender` has no send()); app→device bytes go out via
+      **`MidiInputPort.send()`** (`MidiReceiver.send` chunks through `onSend`
+      → file descriptor). `MidiDeviceInfo` exposes no VID/PID — filtered on
+      `PROPERTY_PRODUCT` contains "edrumin". Ports are published to C++ as
+      flat handle lists (`inCount/inHandle/outCount/outHandle`, handles are
+      opaque 64-bit ids); open completions and hot-plug callbacks call
+      `nativeOnDeviceChanged()` to re-arm the native sync. Started from
+      `EdruminActivity.onCreate` after SDLActivity loads `libedrumin_main.so`.
 - [ ] C++ side: `AF_ANDROID_MIDI_Port.{h,cpp}` implementing `AF_MIDI_In_Port` /
       `AF_MIDI_Out_Port` over the JNI bridge (pattern: `AF_LNX_MIDI_Port.h`);
       fill in the `ANDROID_MIDI_Device_Manager` stub bodies (addSources /
@@ -203,6 +217,13 @@ only the Android port backend is new. References: `AF_Trash/AF_ios_MIDI_manager.
       enumeration → sync handshake → live view data → control change round-trip →
       config read/write to device → firmware version display. (Two units on the
       dev Linux box already exercise the multi-device color/syncID path.)
+      Partial (2026-12-20): **smoke test passed on real hardware** — Samsung
+      SM-S9380 (`R5CY11VCG0A`, arm64): app installs, `EdruminActivity` launches,
+      `libedrumin_main.so` loads, full editor renders landscape with the
+      "Plug in your eDRUMin" overlay, MIDI bridge inits ("android midi: JNI
+      bridge ready"), managers started (hid=1 midi=1), zero crashes. Full
+      sync/live-data validation still pending: the eDRUMin units live on the
+      dev box's USB and the phone needs OTG + the device — do both at once.
 - [ ] (Deferred) BLE MIDI: unchanged — not in the first release. If added later,
       the same JNI-adapter shape applies; `AFHID_IOS.h` is the reference.
 

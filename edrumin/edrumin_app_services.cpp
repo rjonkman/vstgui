@@ -201,4 +201,75 @@ void edrumin_quit_app() {
 		"quit: shutdown complete");
 }
 
+/// Phase C hot-plug / bridge-ready entry point (called from JNI threads):
+/// re-arm the MIDI manager sync so it rescans the android.media.midi ports
+/// on its own thread. No-op until the manager thread is running -
+/// createMidiThread() arms the first sync itself. Plays the same role
+/// hidManagerHotplug() plays for the (stubbed) HID transport.
+void edrumin_midi_resync() {
+	if (MIDI_Device_Manager::isRunning()) {
+		ANDROID_MIDI_Device_Manager::resync(500);
+		__android_log_print(ANDROID_LOG_INFO, EDRUMIN_APP_TAG,
+			"midi: resync armed");
+	}
+}
+
+// ------------------------------------------------------------------------------
+// Phase C: JNI bridge for android.media.midi. The Java side
+// (com.audiofront.edrumin.EdruminMidiBridge) owns MidiManager enumeration and
+// port lifecycle; the C++ -> Java half of the plumbing lives in
+// AF/MIDI/AF_ANDROID_MIDI_Port.h and is driven by ANDROID_MIDI_Device_Manager.
+// These are the Java -> C++ entry points.
+// ------------------------------------------------------------------------------
+
+/// Called once from EdruminActivity.start() after the native library is
+/// loaded: captures the JVM, the bridge object and the method IDs the
+/// manager thread calls, then re-arms the first sync (the Java bridge may
+/// have come up after the managers started).
+JNIEXPORT void JNICALL
+Java_com_audiofront_edrumin_EdruminMidiBridge_nativeInit(JNIEnv* env, jclass,
+														 jobject bridge) {
+	androidMidiJniInit(env, bridge);
+	edrumin_midi_resync();
+}
+
+/// DeviceReceiver.onSend (MidiOutputPort reader thread): queue the raw bytes
+/// for the manager thread to reassemble. msg is only valid for the duration
+/// of the Java call, so this copies immediately. Sysex keeps its F0...F7
+/// framing as delivered by android.media.midi.
+JNIEXPORT void JNICALL
+Java_com_audiofront_edrumin_EdruminMidiBridge_nativeOnMidiData(JNIEnv* env,
+																jclass,
+																jlong handle,
+																jbyteArray data,
+																jint offset,
+																jint length) {
+	if (!data || length <= 0 || offset < 0) return;
+
+	jint avail = env->GetArrayLength(data);
+	if (offset + length > avail) length = avail - offset;
+	if (length <= 0) return;
+
+	// AF sysex messages are <= ~90 bytes on the wire; anything larger is
+	// truncated (and logged) rather than crashing.
+	uint8_t scratch[256];
+	if (length > (jint) sizeof(scratch)) {
+		__android_log_print(ANDROID_LOG_WARN, EDRUMIN_APP_TAG,
+							"midi: oversized message (%d bytes), truncating",
+							(int) length);
+		length = (jint) sizeof(scratch);
+	}
+
+	env->GetByteArrayRegion(data, offset, length, (jbyte*) scratch);
+	androidMidiPushChunk((uint64_t) handle, scratch, (int) length);
+}
+
+/// MidiManager device callback / async port-open completion (Java thread):
+/// re-arm the manager sync so the rescan happens on its own thread.
+JNIEXPORT void JNICALL
+Java_com_audiofront_edrumin_EdruminMidiBridge_nativeOnDeviceChanged(JNIEnv*,
+																	jclass) {
+	edrumin_midi_resync();
+}
+
 } // extern "C"

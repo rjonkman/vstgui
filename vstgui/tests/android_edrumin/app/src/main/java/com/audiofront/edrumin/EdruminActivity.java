@@ -57,6 +57,20 @@ public class EdruminActivity extends SDLActivity
                 });
         }
         super.onCreate (savedInstanceState);
+
+        // Phase C: start the android.media.midi bridge (enumerates eDRUMin
+        // hardware over USB MIDI and feeds the native MIDI manager through
+        // JNI). SDLActivity has loaded libedrumin_main.so by this point, so
+        // the bridge's native methods resolve; start() no-ops when the MIDI
+        // service is unavailable (e.g. an emulator without MIDI passthrough).
+        try
+        {
+            EdruminMidiBridge.getInstance ().start (this);
+        }
+        catch (Exception e)
+        {
+            android.util.Log.e ("EdruminActivity", "MIDI bridge start failed", e);
+        }
     }
 
     /**
