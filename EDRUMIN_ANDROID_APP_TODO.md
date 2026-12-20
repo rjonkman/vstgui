@@ -11,6 +11,10 @@ Android platform layer (see `ANDROID_PORT_TODO.md`, Phases 0–4 done).
 - App shell (Win32): `~/OneDrive/coding/DSPI/source/expression.cpp`
 - Shared editor: `~/OneDrive/coding/AF/eDRUMin/controls/editor.{h,cpp}` (~2700 lines)
 - Shared device/HID layer: `~/OneDrive/coding/AF/HID/` (WIN / MAC / LNX / IOS backends)
+- Shared MIDI layer: `~/OneDrive/coding/AF/MIDI/` — transport-agnostic
+  `AF_MIDI_Device_Manager.h` (sync/color/syncID) + WIN/MAC/LNX port backends;
+  SysEx codec in `AF/AF/helpers/AF_SysExConversionTools.h`; iOS tunnel reference in
+  `AF/AF_Trash/AF_ios_MIDI_manager.{h,cpp}`
 - Protocol/packet logic: `~/OneDrive/coding/AF/HID/AF_HID_Threading_Common.cpp`
 - Linux reference build: `~/coding/eDRUMin_LNX` (already builds against this workspace)
 
@@ -21,15 +25,23 @@ Android platform layer (see `ANDROID_PORT_TODO.md`, Phases 0–4 done).
 - **Window model: fixed landscape fullscreen, like the iOS app.** The desktop
   ratio-lock/resizable-popup machinery (`WM_WINDOWPOSCHANGING`, `WM_SIZING`,
   `guiRatio`) is not ported at all — the scene is scaled to fill the screen.
-- **USB backend: JNI bridge to the Android USB Host API** (Kotlin `UsbManager` +
-  `UsbDeviceConnection.bulkTransfer`) implementing a new `ANDROID` backend of the
-  existing `HID_Device` / `HID_Device_Manager` interfaces. Do *not* reuse the
-  Linux libusb backend on Android — direct `/dev/bus/usb` access is blocked by
-  SELinux for unprivileged apps; the permission grant lives in the Java layer.
-  NOTE: eDRUMin speaks raw USB HID (vendor interface, interrupt transfers) —
-  `UsbDeviceConnection` can claim *any* interface after user permission, so the
-  raw-HID protocol is portable as-is. USB-MIDI-class devices (MIDI Expression)
-  are additionally supported natively via `android.midi.MidiManager`.
+- **USB backend: USB MIDI via `android.media.midi.MidiManager`** *(REVISED
+  2026-12-20 after hardware verification — supersedes the JNI/`UsbManager.bulkTransfer`
+  plan)*. Verified facts: eDRUMin (`16c0:0465` BLACK / `16c0:0461` BLUE) enumerates
+  as TWO interfaces — USB-MIDI Streaming (if 0, EP 0x03 OUT / 0x83 IN) + raw HID
+  (if 1) — and the device firmware answers the editor protocol over the MIDI SysEx
+  tunnel `F0 00 21 2B <color> … F7` including the sync-request/response discovery
+  handshake (`eDRUMin/firmware/ED_Controller_MIDI.h:54`). This is exactly how the
+  shipping iOS app connects (`AF_Trash/AF_ios_MIDI_manager.{h,cpp}` shims
+  `HID_Manager` onto CoreMIDI). Reuse the shared, transport-agnostic
+  `AF/MIDI/AF_MIDI_Device_Manager.h` + `AF_SysExConversionTools.h`; the only new
+  code is an Android port backend (`AF_MIDI_In_Port` / `AF_MIDI_Out_Port`) over
+  JNI → `MidiManager` — no USB permissions, no interface claims, no bulkTransfer
+  threads, hot-plug via device callbacks. Raw-HID JNI is dropped: SELinux blocks
+  `/dev/bus/usb` for unprivileged apps anyway, and MIDI deletes the whole
+  permission/claim/endpoint problem. **Consequence (accepted): no in-app firmware
+  update on Android** — DFU rides the raw-HID/HalfKay path; the desktop app remains
+  the update path.
 - **USB first; BLE MIDI deferred** to a later release (revisit when hardware
   supports it; `AFHID_IOS.h` is the reference if/when ported).
 - **Presentation: keep SDL3** (proven in `tests/android_standalone`). At 640x360
@@ -154,37 +166,52 @@ Replace the Win32 app-services around the editor (the non-UI half of
       Verified on emulator: background flush writes the cfg; back → quit logs
       complete, process exits, zero crashes.
 
-## Phase C — USB hardware bridge (~2 weeks, highest risk)
+## Phase C — USB MIDI bridge (~1 week, medium risk)
 
-- [ ] Kotlin side (in the harness app first, then the production shell):
-      - `UsbManager` permission request flow (intent filter for eDRUMin/ME VID/PIDs
-        in `device_filter.xml`), interface claim matching the desktop layer's
-        expectations (`AF_LNX_HID_Device.h` endpoint layout as reference).
-      - Transfer worker threads calling `bulkTransfer()`; results delivered to
-        native via JNI (`CallVoidMethod`/`AttachCurrentThread` pattern).
-      - `ACTION_USB_DEVICE_ATTACHED/DETACHED` broadcast → JNI → C++
-        `HID_Manager::setRecount()` (the `WM_DEVICECHANGE` replacement).
-- [ ] C++ side: new `AF_ANDROID_HID_Device.{h,cpp}` + `AF_ANDROID_Device_Manager`
-      implementing the existing virtuals (`rawhid_send`, `rawhid_recv`,
-      `updateConnectedDevices`, `open`, HalfKay fns) — thin adapter over the JNI
-      bridge; `AF_HID_Device_Manager.h` gains an `#elif defined(__ANDROID__)` arm
-      (pattern: the LNX/MAC/WIN arms).
-- [ ] Packet handling untouched: `AF_HID_Threading_Common.cpp` + `trigger.h`
-      protocol code reused as-is (that's the point of the abstraction).
-- [ ] Latency: batch JNI crossings (queue N packets per call) — per-packet JNI is
-      acceptable for control data but measure; target: knob moves feel instant.
+Transport revised 2026-12-20: **USB MIDI (SysEx tunnel), not raw HID.** The
+discovery/sync/multi-device logic already exists in shared C++ and ships on iOS;
+only the Android port backend is new. References: `AF_Trash/AF_ios_MIDI_manager.cpp`
+(SysEx tunnel + sync handshake), `AF_LNX_MIDI_Port.h` (ALSA-seq port layer),
+`AF_ANDROID_MIDI_Device_Manager.h` (Phase B stub, already instantiated by
+`AF_App_Common.h:34`).
+
+- [ ] Kotlin JNI MIDI backend (harness app first, then the production shell):
+      `MidiManager` enumeration filtered by product name ("eDRUMin" — the MIDI API
+      exposes no VID/PID; device color/identity rides in the SysEx header byte),
+      `openDevice` → `openPorts` (1 IN + 1 OUT per device), input callback → JNI →
+      C++ (`AttachCurrentThread` pattern), send path C++ → JNI →
+      `MidiOutputPort.send`. MIDI needs **no runtime permission** on Android.
+- [ ] C++ side: `AF_ANDROID_MIDI_Port.{h,cpp}` implementing `AF_MIDI_In_Port` /
+      `AF_MIDI_Out_Port` over the JNI bridge (pattern: `AF_LNX_MIDI_Port.h`);
+      fill in the `ANDROID_MIDI_Device_Manager` stub bodies (addSources /
+      addDestinations / doTaskStuff); point the eDRUMin editor transport at
+      `MIDI_Device_Manager` (TRIGGER build) instead of the
+      `ANDROID_HID_Device_Manager` stub. The planned `AF_ANDROID_HID_Device.{h,cpp}`
+      raw-HID adapter is **no longer needed**.
+- [ ] SysEx reassembly: `MidiInputPort.receive()` may split a message across reads —
+      keep an F0…F7 state machine before `handleSysEx()` (iOS `handleMIDIPacket`
+      is the reference). Completed packets flow into the existing path:
+      `AF_HID_Threading_Common.cpp` + `trigger.h` untouched (transport-agnostic via
+      `UI_Device_Manager::getPacket`).
+- [ ] Hot-plug: `MidiManager` device connect/disconnect callbacks (or
+      `ACTION_MIDI_DEVICE_CONNECTED/DISCONNECTED` broadcasts) → JNI → manager
+      recount (replaces `WM_DEVICECHANGE`; the `hidManagerHotplug()` entry point
+      from Phase B already exists).
+- [ ] Latency: ~70-byte SysEx per 64-byte packet is trivial bandwidth; the iOS
+      precedent says knob moves feel instant — measure on-device anyway.
 - [ ] **On-device validation with real eDRUMin hardware (USB-OTG):**
-      enumeration → live view data → control change round-trip → config
-      read/write to device → firmware version display.
-- [ ] (Deferred) BLE MIDI: not in the first release (locked decision). If added
-      later: Kotlin `BluetoothLeMidi` bridge, same JNI-adapter shape as the USB
-      work; `AFHID_IOS.h` is the desktop-reference.
+      enumeration → sync handshake → live view data → control change round-trip →
+      config read/write to device → firmware version display. (Two units on the
+      dev Linux box already exercise the multi-device color/syncID path.)
+- [ ] (Deferred) BLE MIDI: unchanged — not in the first release. If added later,
+      the same JNI-adapter shape applies; `AFHID_IOS.h` is the reference.
 
 ## Phase D — Firmware update & file features (~1 week)
 
-- [ ] `AF_HID_Firmware_Updater` port: the Teensy reboot dance is Win32-only
-      (`AF_Win32_Teensy_Tools`) — Android equivalent: close/reopen USB interface
-      with delays driven by `AndroidTimer`; validate DFU against a real device.
+- [x] ~~`AF_HID_Firmware_Updater` port~~ — **dropped for Android (2026-12-20)**:
+      DFU rides the raw-HID/HalfKay path, which the USB-MIDI transport does not
+      carry. Firmware updates remain a desktop-app responsibility (note in release
+      notes). This removes the "delicate timing-sensitive bootstrap" risk entirely.
 - [ ] File-based features (kit/recipe save/load, `AF_USB_Flash_Drive` — N/A on
       Android, remove/hide): route through app storage or SAF via a small JNI
       helper; `createFileSelector` stub in `AndroidFactory` may need a real
@@ -215,11 +242,20 @@ Closes `ANDROID_PORT_TODO.md` Phase 5:
 
 ## Risks & notes
 
-- **USB/JNI bridge is the critical path.** Everything else is proven technology
-  (Linux backend exists, editor has an iOS standalone precedent, vstgui layer is
-  done). Start the Phase C enumeration spike early if hardware is available — a
-  half-day spike (claim interface + one bulkTransfer from Kotlin) de-risks the
-  whole plan.
+- **The Android MIDI port backend is the critical path — but it's a port, not a
+  spike.** Transport (SysEx tunnel), discovery (sync request/response — handled by
+  device firmware, `ED_Controller_MIDI.h:54`) and multi-device (color/syncID)
+  logic all exist in shared C++ and ship on iOS today; only the
+  `AF_MIDI_In/Out_Port` JNI layer over `MidiManager` is new. Half-day de-risk
+  spike: open the eDRUMin's MIDI ports from Kotlin on a real device and complete
+  one sync round-trip.
+- **The emulator cannot do USB MIDI** (no passthrough) — Phase C validation always
+  needs the physical device + OTG cable; schedule hardware time early.
+- **The Android MIDI API filters by product name only** (no VID/PID in
+  `android.media.midi`) — match on the "eDRUMin" prefix; per-device color/identity
+  rides in the SysEx header byte anyway.
+- **No in-app firmware update on Android** — accepted trade-off of the MIDI
+  transport (desktop remains the update path).
 - **Hidden Win32 dependencies in shared AF code**: `editor.cpp` has scattered
   `_WIN32`/`IOS` guards; expect a few dozen small fixes. Keep them behind the
   new `ANDROID_APP` define so desktop builds don't regress.
@@ -232,9 +268,10 @@ Closes `ANDROID_PORT_TODO.md` Phase 5:
   Android is fixed landscape fullscreen (locked) — this resolves the
   `WM_WINDOWPOSCHANGING`/`WM_SIZING` complexity entirely; `CFrame` + scale
   factor handles the 640x360 → screen mapping.
-- **Firmware update over JNI USB** is delicate (timing-sensitive bootstrap
-  protocol); the Win32 code can't be trusted as a timing reference — validate
-  against real hardware early in Phase D.
+- ~~Firmware update over JNI USB~~ — moot: firmware update is out of scope on
+  Android with the USB-MIDI transport (see Phase D).
 
-**Estimate: 6–9 weeks** total (A: 1–2, B: 1, C: 2, D: 1, E: 1–2), assuming one
-developer and access to eDRUMin hardware + a USB-OTG test device.
+**Estimate: 5–8 weeks** total (A: 1–2, B: 1, C: 1, D: 0.5–1, E: 1–2), assuming one
+developer and access to eDRUMin hardware + a USB-OTG test device. *(Revised
+2026-12-20: Phase C shrinks — the shared MIDI manager + iOS/Linux precedent replace
+the greenfield UsbManager/bulkTransfer bridge; Phase D loses the DFU port.)*
