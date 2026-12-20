@@ -154,6 +154,7 @@ public:
 	virtual const LinuxFactory* asLinuxFactory () const noexcept = 0;
 	virtual const MacFactory* asMacFactory () const noexcept = 0;
 	virtual const Win32Factory* asWin32Factory () const noexcept = 0;
+	virtual const AndroidFactory* asAndroidFactory () const noexcept = 0;
 };
 
 //-----------------------------------------------------------------------------

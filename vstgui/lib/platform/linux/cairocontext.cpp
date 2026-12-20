@@ -65,11 +65,13 @@ DrawBlock::DrawBlock (Context& context) : context (context)
 	else
 	{
 		cairo_save (context.getCairo ());
+		auto matrix = convert (ct);
+		cairo_set_matrix (context.getCairo (), &matrix);
+		if (auto sf = context.getScaleFactor (); sf > 0. && sf != 1.)
+			cairo_scale (context.getCairo (), sf, sf);
 		cairo_rectangle (context.getCairo (), clip.left, clip.top, clip.getWidth (),
 						 clip.getHeight ());
 		cairo_clip (context.getCairo ());
-		auto matrix = convert (ct);
-		cairo_set_matrix (context.getCairo (), &matrix);
 		auto antialiasMode = context.getDrawMode ().modeIgnoringIntegralMode () == kAntiAliasing
 								 ? CAIRO_ANTIALIAS_BEST
 								 : CAIRO_ANTIALIAS_NONE;
@@ -102,6 +104,10 @@ Context::Context (const CRect& rect, const SurfaceHandle& surface) : super (rect
 Context::Context (Bitmap* bitmap) : super (new CBitmap (bitmap)), surface (bitmap->getSurface ())
 {
 	init ();
+	// The bitmap holds a pixel buffer scaled by the scale factor while drawing
+	// happens in point coordinates; the scale is applied to the cairo CTM in
+	// DrawBlock (matches CGDrawContext / D2DDrawContext behaviour).
+	scaleFactor = bitmap->getScaleFactor ();
 }
 
 //-----------------------------------------------------------------------------

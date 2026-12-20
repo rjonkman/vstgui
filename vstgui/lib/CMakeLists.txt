@@ -308,6 +308,30 @@ set(${target}_linux_sources
 )
 
 ##########################################################################################
+set(${target}_android_sources
+    platform/linux/cairobitmap.cpp
+    platform/linux/cairobitmap.h
+    platform/linux/cairocontext.cpp
+    platform/linux/cairocontext.h
+    platform/linux/cairogradient.cpp
+    platform/linux/cairogradient.h
+    platform/linux/cairopath.cpp
+    platform/linux/cairopath.h
+    platform/linux/cairoutils.h
+    platform/android/androidstring.cpp
+    platform/android/androidstring.h
+    platform/android/androidtimer.cpp
+    platform/android/androidtimer.h
+    platform/android/androidfont.cpp
+    platform/android/androidfont.h
+    platform/android/androidfactory.cpp
+    platform/android/androidfactory.h
+    platform/android/androidframe.cpp
+    platform/android/androidframe.h
+    platform/android/androidtouchevent.h
+)
+
+##########################################################################################
 if(CMAKE_HOST_APPLE)
     set(${target}_sources ${${target}_common_sources} ${${target}_mac_sources})
 endif()
@@ -321,6 +345,12 @@ endif()
 # Linux
 if(LINUX)
     set(${target}_sources ${${target}_common_sources} ${${target}_linux_sources})
+endif()
+
+##########################################################################################
+# Android
+if(ANDROID)
+    set(${target}_sources ${${target}_common_sources} ${${target}_android_sources})
 endif()
 
 ##########################################################################################
@@ -338,6 +368,13 @@ if(LINUX)
     target_include_directories(${target} PRIVATE ${PANGO_INCLUDE_DIRS})
     target_include_directories(${target} PRIVATE ${FONTCONFIG_INCLUDE_DIRS})
     target_link_libraries(${target} PRIVATE ${LINUX_LIBRARIES})
+endif()
+
+if(ANDROID)
+    target_include_directories(${target} PRIVATE ${CAIRO_INCLUDE_DIRS})
+    target_include_directories(${target} PRIVATE ${FREETYPE_INCLUDE_DIRS})
+    target_include_directories(${target} PRIVATE ${LIBPNG_INCLUDE_DIRS})
+    target_link_libraries(${target} PRIVATE ${ANDROID_LIBRARIES})
 endif()
 
 if(CMAKE_HOST_APPLE)

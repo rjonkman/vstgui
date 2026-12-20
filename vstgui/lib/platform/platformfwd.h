@@ -25,12 +25,13 @@ using FontFamilyCallback = std::function<bool (const std::string&)>;
 class LinuxFactory;
 class MacFactory;
 class Win32Factory;
+class AndroidFactory;
 
 #if WINDOWS
 using PlatformInstanceHandle = HINSTANCE;
 #elif MAC
 using PlatformInstanceHandle = CFBundleRef;
-#elif LINUX
+#elif LINUX || ANDROID
 using PlatformInstanceHandle = void*;
 #else
 static_assert (false, "unknown platform");

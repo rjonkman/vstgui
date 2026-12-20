@@ -10,6 +10,9 @@ using VSTGUIPlatformFactory = VSTGUI::MacFactory;
 #elif WINDOWS
 #include "win32/win32factory.h"
 using VSTGUIPlatformFactory = VSTGUI::Win32Factory;
+#elif ANDROID
+#include "android/androidfactory.h"
+using VSTGUIPlatformFactory = VSTGUI::AndroidFactory;
 #elif LINUX
 #include "linux/linuxfactory.h"
 using VSTGUIPlatformFactory = VSTGUI::LinuxFactory;

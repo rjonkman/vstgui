@@ -85,6 +85,27 @@ if(LINUX)
 endif()
 
 ##########################################################################################
+if(ANDROID)
+    # Android: use the cross compiled Cairo/FreeType/libpng static libraries.
+    # Point CMAKE_PREFIX_PATH or PKG_CONFIG_PATH at the deps directory, e.g.:
+    #   -DPKG_CONFIG_PATH=$ANDROID_DEPS/lib/pkgconfig
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(CAIRO REQUIRED cairo)
+    pkg_check_modules(FREETYPE REQUIRED freetype2)
+    pkg_check_modules(LIBPNG REQUIRED libpng)
+    set(ANDROID_LIBRARIES
+        ${CAIRO_LIBRARIES}
+        ${FREETYPE_LIBRARIES}
+        ${LIBPNG_LIBRARIES}
+        z
+        dl
+        log
+        android
+    )
+    include_directories(${CAIRO_INCLUDE_DIRS} ${FREETYPE_INCLUDE_DIRS} ${LIBPNG_INCLUDE_DIRS})
+endif()
+
+##########################################################################################
 if(NOT CMAKE_CONFIGURATION_TYPES)
     if(NOT CMAKE_BUILD_TYPE)
         set(CMAKE_BUILD_TYPE Debug)

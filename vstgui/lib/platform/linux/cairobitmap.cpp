@@ -5,6 +5,9 @@
 #include "../../cpoint.h"
 #include "../../cresourcedescription.h"
 #include "linuxfactory.h"
+#if defined (__ANDROID__)
+#include "../android/androidfactory.h"
+#endif
 #include "cairobitmap.h"
 #include <memory>
 #include <vector>
@@ -177,7 +180,11 @@ Bitmap::~Bitmap () {}
 //-----------------------------------------------------------------------------
 bool Bitmap::load (const CResourceDescription& desc)
 {
+#if defined (__ANDROID__)
+	auto linuxFactory = getPlatformFactory ().asAndroidFactory ();
+#else
 	auto linuxFactory = getPlatformFactory ().asLinuxFactory ();
+#endif
 	if (!linuxFactory)
 		return false;
 	auto path = linuxFactory->getResourcePath ();
@@ -205,6 +212,26 @@ bool Bitmap::load (const CResourceDescription& desc)
 			size.y = cairo_image_surface_get_height (surface);
 			return true;
 		}
+	}
+	return false;
+}
+
+//-----------------------------------------------------------------------------
+bool Bitmap::load (UTF8StringPtr absolutePath)
+{
+	if (!absolutePath || !*absolutePath)
+		return false;
+	if (auto s = CairoBitmapPrivate::createImageFromPath (absolutePath))
+	{
+		if (cairo_surface_status (s) != CAIRO_STATUS_SUCCESS)
+		{
+			cairo_surface_destroy (s);
+			return false;
+		}
+		surface = s;
+		size.x = cairo_image_surface_get_width (surface);
+		size.y = cairo_image_surface_get_height (surface);
+		return true;
 	}
 	return false;
 }

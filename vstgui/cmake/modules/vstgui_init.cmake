@@ -13,7 +13,9 @@ if(NOT DEFINED VSTGUI_ENABLE_OPENGL_SUPPORT)
 endif()
 
 ##########################################################################################
-if(UNIX AND NOT CMAKE_HOST_APPLE)
+if(ANDROID)
+    set(ANDROID TRUE CACHE INTERNAL "VSTGUI android platform")
+elseif(UNIX AND NOT CMAKE_HOST_APPLE)
     set(LINUX TRUE CACHE INTERNAL "VSTGUI linux platform")
 endif()
 

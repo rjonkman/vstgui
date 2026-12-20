@@ -168,7 +168,11 @@
 #endif
 
 #ifndef VSTGUI_TOUCH_EVENT_HANDLING
-	#define VSTGUI_TOUCH_EVENT_HANDLING 0
+	#ifdef __ANDROID__
+		#define VSTGUI_TOUCH_EVENT_HANDLING 1
+	#else
+		#define VSTGUI_TOUCH_EVENT_HANDLING 0
+	#endif
 #endif
 
 #ifndef VSTGUI_ENABLE_XML_PARSER

@@ -20,6 +20,7 @@ enum class PlatformType : int32_t {
 	kHWNDTopLevel,	// Windows HWDN Top Level (non child)
 	kX11EmbedWindowID,	// X11 XID
 	kGdkWindow, // GdkWindow
+	kAndroidSurface,	// Android window surface (owned by the host)
 
 	kDefaultNative = -1
 };

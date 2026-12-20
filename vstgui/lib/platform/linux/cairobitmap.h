@@ -30,6 +30,9 @@ public:
 	~Bitmap () override;
 
 	bool load (const CResourceDescription& desc);
+	/** Load a bitmap from an absolute file path (used by platforms without
+	 *  a resource stream implementation, e.g. Android). */
+	bool load (UTF8StringPtr absolutePath);
 	const CPoint& getSize () const override;
 	SharedPointer<IPlatformBitmapPixelAccess> lockPixels (bool alphaPremultiplied) override;
 	void setScaleFactor (double factor) override;

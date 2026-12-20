@@ -30,6 +30,7 @@ public:
 	bool valid () const { return cr != nullptr; }
 	const SurfaceHandle& getSurface () const { return surface; }
 	const ContextHandle& getCairo () const { return cr; }
+	double getScaleFactor () const override { return scaleFactor; }
 
 	void drawLine (const LinePair& line) override;
 	void drawLines (const LineList& lines) override;
@@ -71,6 +72,7 @@ private:
 
 	SurfaceHandle surface;
 	ContextHandle cr;
+	double scaleFactor {1.};
 
 	PlatformGraphicsPathFactoryPtr graphicsPathFactory;
 };

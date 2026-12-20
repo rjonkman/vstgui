@@ -132,6 +132,7 @@ public:
 	const LinuxFactory* asLinuxFactory () const noexcept final;
 	const MacFactory* asMacFactory () const noexcept final;
 	const Win32Factory* asWin32Factory () const noexcept final;
+	const AndroidFactory* asAndroidFactory () const noexcept final { return nullptr; }
 
 private:
 	struct Impl;
