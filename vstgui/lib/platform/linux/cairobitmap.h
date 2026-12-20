@@ -33,6 +33,8 @@ public:
 	/** Load a bitmap from an absolute file path (used by platforms without
 	 *  a resource stream implementation, e.g. Android). */
 	bool load (UTF8StringPtr absolutePath);
+	/** Load a bitmap from an in-memory buffer (e.g. from an APK asset). */
+	bool load (const void* ptr, uint32_t memSize);
 	const CPoint& getSize () const override;
 	SharedPointer<IPlatformBitmapPixelAccess> lockPixels (bool alphaPremultiplied) override;
 	void setScaleFactor (double factor) override;

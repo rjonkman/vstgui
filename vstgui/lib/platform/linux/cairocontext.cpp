@@ -66,11 +66,27 @@ DrawBlock::DrawBlock (Context& context) : context (context)
 	{
 		cairo_save (context.getCairo ());
 		auto matrix = convert (ct);
-		cairo_set_matrix (context.getCairo (), &matrix);
+		// Device mapping is: device = scaleFactor * ct * user. Cairo calls
+		// post-multiply the CTM, so apply the scale factor first and the view
+		// transform second. (set_matrix(ct) followed by cairo_scale() would
+		// yield CTM = ct * scale, which misplaces views inside translated
+		// containers whenever the scale factor differs from 1.)
 		if (auto sf = context.getScaleFactor (); sf > 0. && sf != 1.)
+		{
 			cairo_scale (context.getCairo (), sf, sf);
+			cairo_transform (context.getCairo (), &matrix);
+		}
+		else
+			cairo_set_matrix (context.getCairo (), &matrix);
+		// The stored clip rect lives in root (point) space. cairo_clip()
+		// interprets its rect in the current user space, so invert ct out of
+		// it first; otherwise the clip gets transformed twice and views
+		// inside translated containers fall outside of it (their children
+		// would never be rasterized).
+		ct.inverse ().transform (clip);
+		clip.normalize ();
 		cairo_rectangle (context.getCairo (), clip.left, clip.top, clip.getWidth (),
-						 clip.getHeight ());
+							 clip.getHeight ());
 		cairo_clip (context.getCairo ());
 		auto antialiasMode = context.getDrawMode ().modeIgnoringIntegralMode () == kAntiAliasing
 								 ? CAIRO_ANTIALIAS_BEST

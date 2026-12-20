@@ -21,6 +21,14 @@
 #include <algorithm>
 #include <cassert>
 
+#ifdef __ANDROID__
+#include <android/log.h>
+#include <typeinfo>
+#define EDRUMIN_FSTT_LOG(...) __android_log_print (ANDROID_LOG_INFO, "EDRUMIN-DBG", __VA_ARGS__)
+#else
+#define EDRUMIN_FSTT_LOG(...) ((void)0)
+#endif
+
 namespace VSTGUI {
 
 IdStringPtr kMsgLooseFocus = "LooseFocus";
@@ -1224,6 +1232,8 @@ bool CViewContainer::findSingleTouchEventTarget (ITouchEvent::Touch& event)
 
 	MouseDownEvent downEvent (where, MouseButton::Left);
 	downEvent.clickCount = event.tapCount;
+	EDRUMIN_FSTT_LOG ("fstt: enter at (%.1f,%.1f) taps=%u", where.x, where.y,
+		event.tapCount);
 
 	ReverseViewIterator it (this);
 	while (*it)
@@ -1232,6 +1242,7 @@ bool CViewContainer::findSingleTouchEventTarget (ITouchEvent::Touch& event)
 		CBaseObjectGuard guard (view);
 		if (view->getMouseEnabled () && view->isVisible () && view->hitTest (where, downEvent))
 		{
+			EDRUMIN_FSTT_LOG ("fstt: candidate %s", typeid (*view).name ());
 			if (auto container = view->asViewContainer ())
 			{
 				if (container->findSingleTouchEventTarget (event))
@@ -1240,6 +1251,9 @@ bool CViewContainer::findSingleTouchEventTarget (ITouchEvent::Touch& event)
 			else
 			{
 				view->dispatchEvent (downEvent);
+				EDRUMIN_FSTT_LOG ("fstt: dispatched %s consumed=%d ignore=%d",
+					typeid (*view).name (), static_cast<int> (downEvent.consumed),
+					static_cast<int> (downEvent.ignoreFollowUpMoveAndUpEvents ()));
 				if (downEvent.ignoreFollowUpMoveAndUpEvents ())
 					return true;
 				else if (downEvent.consumed)
@@ -1252,6 +1266,7 @@ bool CViewContainer::findSingleTouchEventTarget (ITouchEvent::Touch& event)
 		}
 		it++;
 	}
+	EDRUMIN_FSTT_LOG ("fstt: no target found");
 	return false;
 }
 

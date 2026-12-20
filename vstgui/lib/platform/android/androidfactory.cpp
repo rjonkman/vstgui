@@ -15,6 +15,9 @@
 #include "../iplatformframecallback.h"
 #include "../common/fileresourceinputstream.h"
 #include "../iplatformresourceinputstream.h"
+#if defined(__ANDROID__)
+#include "androidresourceinputstream.h"
+#endif
 #include "androidstring.h"
 #include "androidfont.h"
 #include "androidfactory.h"
@@ -128,6 +131,31 @@ PlatformBitmapPtr AndroidFactory::createBitmap (const CPoint& size) const noexce
 //-----------------------------------------------------------------------------
 PlatformBitmapPtr AndroidFactory::createBitmap (const CResourceDescription& desc) const noexcept
 {
+#if defined(__ANDROID__)
+	// Try loading from the APK assets/ directory first (no unpacking needed)
+	if (auto am = static_cast<AAssetManager*> (impl->assetManager))
+	{
+		std::vector<uint8_t> buffer;
+		std::string assetName;
+		if (desc.type == CResourceDescription::kIntegerType)
+		{
+			char filename[64];
+			snprintf (filename, sizeof (filename), "bmp%05d.png", (int32_t)desc.u.id);
+			assetName = filename;
+		}
+		else
+			assetName = desc.u.name;
+		if (loadAssetToMemory (assetName, buffer) && !buffer.empty ())
+		{
+			if (auto bitmap = makeOwned<Cairo::Bitmap> ())
+			{
+				if (bitmap->load (buffer.data (), buffer.size ()))
+					return bitmap;
+			}
+		}
+	}
+#endif
+	// Fallback: file-based loading via the resource path
 	auto path = resolveResourcePath (desc);
 	if (path.empty ())
 		return nullptr;
@@ -169,6 +197,17 @@ PlatformResourceInputStreamPtr
 {
 	if (desc.type == CResourceDescription::kIntegerType)
 		return {};
+#if defined(__ANDROID__)
+	// Prefer direct AAssetManager access when the host has provided one;
+	// this avoids the need to unpack assets to internal storage.
+	if (auto am = static_cast<AAssetManager*> (impl->assetManager))
+	{
+		auto stream = AndroidResourceInputStream::create (am, desc.u.name);
+		if (stream)
+			return stream;
+	}
+#endif
+	// Fallback: file-based access via the resource path (set by the host)
 	auto path = impl->resPath;
 	path += desc.u.name;
 	return FileResourceInputStream::create (path);
@@ -186,18 +225,30 @@ PlatformTimerPtr AndroidFactory::createTimer (IPlatformTimerCallback* callback) 
 	return makeOwned<AndroidTimer> (callback);
 }
 
-//------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+// Desktop-only features stubbed for Android (Phase 4).
+//
+// The following IPlatformFactory methods have no Android implementation yet:
+//   - setClipboard/getClipboard: Android clipboard requires JNI calls to
+//     android.content.ClipboardManager. Currently returns false/nullptr,
+//     so CClipboard operations degrade gracefully (no crash).
+//   - createFileSelector: Android file picking requires JNI calls to
+//     Intent.ACTION_OPEN_DOCUMENT. Currently returns nullptr, so CFileSelector
+//     degrades gracefully (no-op).
+//   - doDrag: Native drag & drop requires JNI calls to android.view.DragEvent.
+//     Currently returns false, so CDropSource degrades gracefully (no-op).
+//   - setMouseCursor/showTooltip: Not applicable on touch-only devices.
+//     Currently no-op.
+//-----------------------------------------------------------------------------
 bool AndroidFactory::setClipboard (const DataPackagePtr& data) const noexcept
 {
-	// TODO: Linux Clipboard Implementation
-	return false;
+	return false; // Android clipboard requires JNI (android.content.ClipboardManager)
 }
 
-//------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
 auto AndroidFactory::getClipboard () const noexcept -> DataPackagePtr
 {
-	// TODO: Android clipboard implementation
-	return {};
+	return {}; // Android clipboard requires JNI (android.content.ClipboardManager)
 }
 
 //------------------------------------------------------------------------
@@ -223,12 +274,12 @@ PlatformGradientPtr AndroidFactory::createGradient () const noexcept
 PlatformFileSelectorPtr AndroidFactory::createFileSelector (PlatformFileSelectorStyle,
 																IPlatformFrame*) const noexcept
 {
-	return {};
+	return {}; // Android file picker requires JNI (Intent.ACTION_OPEN_DOCUMENT)
 }
 
 //-----------------------------------------------------------------------------
 #if defined(__ANDROID__)
-void AndroidFactory::setAssetManager (void* assetManager)
+void AndroidFactory::setAssetManager (void* assetManager) const
 {
 	impl->assetManager = assetManager;
 }
@@ -237,6 +288,34 @@ void AndroidFactory::setAssetManager (void* assetManager)
 void* AndroidFactory::getAssetManager () const
 {
 	return impl->assetManager;
+}
+
+//-----------------------------------------------------------------------------
+bool AndroidFactory::loadAssetToMemory (const std::string& assetName,
+										 std::vector<uint8_t>& buffer) const
+{
+	buffer.clear ();
+	auto am = static_cast<AAssetManager*> (impl->assetManager);
+	if (!am || assetName.empty ())
+		return false;
+	auto a = AAssetManager_open (am, assetName.c_str (), AASSET_MODE_BUFFER);
+	if (!a)
+		return false;
+	auto len = AAsset_getLength (a);
+	if (len <= 0)
+	{
+		AAsset_close (a);
+		return false;
+	}
+	buffer.resize (static_cast<size_t> (len));
+	auto read = AAsset_read (a, buffer.data (), static_cast<size_t> (len));
+	AAsset_close (a);
+	if (read <= 0)
+	{
+		buffer.clear ();
+		return false;
+	}
+	return true;
 }
 #endif
 

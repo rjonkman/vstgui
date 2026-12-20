@@ -328,6 +328,8 @@ set(${target}_android_sources
     platform/android/androidfactory.h
     platform/android/androidframe.cpp
     platform/android/androidframe.h
+    platform/android/androidresourceinputstream.cpp
+    platform/android/androidresourceinputstream.h
     platform/android/androidtouchevent.h
 )
 

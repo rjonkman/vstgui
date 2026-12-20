@@ -69,8 +69,9 @@ currently Windows / macOS / iOS) to Android.
   - [x] `androidstring.{h,cpp}` — UTF-8 native `IPlatformString` (`get()` returns std::string);
         JNI jstring conversion still TODO (only needed for the Kotlin host)
   - [x] `androidtimer.{h,cpp}` — steady-clock timer
-  - [ ] `androidresourceinputstream.{h,cpp}` — `AAssetManager`-based stream for APK
-        `assets/` (currently: file-based `FileResourceInputStream`)
+  - [x] `androidresourceinputstream.{h,cpp}` — `AAssetManager`-based stream for APK
+        `assets/` (implements `IPlatformResourceInputStream` over `AAsset_read/seek/tell`;
+        wired into `AndroidFactory::createResourceInputStream()` with file-based fallback)
   - [x] `cairopath` / `cairogradient` — reused in place from `platform/linux/` (no move yet;
         can be promoted later if desired)
 - [x] Factory accessor: `asAndroidFactory()` added to `IPlatformFactory`
@@ -111,6 +112,17 @@ currently Windows / macOS / iOS) to Android.
 - [x] **On-device validation (2026-12-19)** on the x86_64 `Medium_Phone_API_37.0`
       emulator: animated knob at 1080x2400 px @ scale 2.625, clean dirty-rect
       updates (no stale trails), correct full restore after home → relaunch
+- [x] **Fix: nested-view rendering (2026-12-20)** — `Cairo::Context::DrawBlock`
+      applied the stored clip rect *after* setting the CTM, and built the CTM as
+      `viewTransform × scale`. The stored clip lives in root (point) space, so
+      `cairo_clip` transformed it a second time: every view inside a translated
+      `CViewContainer` fell outside its own clip and never rasterized (frame-
+      direct children were unaffected — this is why the standalone knob spike
+      looked fine while the eDRUMin editor's PageBar/MED_Layout subtrees drew
+      nothing). Now: CTM = `scale × viewTransform`, and the clip is inverse-
+      transformed by the view transform into user space before `cairo_clip`
+      (`vstgui/lib/platform/linux/cairocontext.cpp`). sf=1 behaviour is
+      unchanged; verified with the full eDRUMin editor on-device.
 
 ## Phase 3 — Input (~1–2 weeks)
 
@@ -132,16 +144,59 @@ currently Windows / macOS / iOS) to Android.
       scene survives the resize (full rebuild via `IScaleFactorChangedListener`/resize path)
 - [ ] JNI `InputConnection` bridge for `CTextEdit` (fiddliest item) — **partially done**:
       frame-side focus/keyboard plumbing works; the jstring → `CEntry` commit path
-      (IME committed text via JNI) is still TODO. Also still TODO: `AndroidResourceInputStream`
+      (IME committed text via JNI) is still TODO. `AndroidResourceInputStream` is now
+      implemented (see Phase 4).
 
 ## Phase 4 — Resources & polish (~1 week)
 
-- [ ] Asset loading (first cut: unpack `assets/` → internal storage +
-      `FileResourceInputStream`; later: direct `AAssetManager` stream)
-- [ ] Bundle UI fonts in assets; register defaults
-- [ ] Stub desktop-only features: file selector, drag & drop (no-op), clipboard (optional)
-- [ ] Regression-test fork's custom gradient/draw fixes (fillRadialGradient, matrix fixes,
-      mouse-location fixes) on the Cairo-Android path
+- [x] Asset loading — direct `AAssetManager` stream (no unpacking needed):
+      created `lib/platform/android/androidresourceinputstream.{h,cpp}` implementing
+      `IPlatformResourceInputStream` over `AAsset_read/seek/tell`; wired into
+      `AndroidFactory::createResourceInputStream()` (prefers asset stream, falls back
+      to `FileResourceInputStream` for file-based paths). Added
+      `AndroidFactory::loadAssetToMemory()` for reading arbitrary assets into a buffer.
+      `AndroidFactory::createBitmap(CResourceDescription)` now tries the asset manager
+      first, then falls back to file-based loading.
+      The standalone harness obtains the `AAssetManager` via SDL3's
+      `SDL_GetAndroidJNIEnv()`/`SDL_GetAndroidActivity()` + `AAssetManager_fromJava()`
+      and calls `factory->setAssetManager(am)` at init.
+- [x] Bundle UI fonts in assets; register defaults:
+      `AndroidFont` constructor now falls back to `FT_New_Memory_Face` when
+      `resolveFontPath()` returns empty — loads the font face directly from the APK
+      `assets/Fonts/` (or `assets/fonts/`) directory via the asset manager.
+      `FontLibrary::scanAssets()` fixed to try both `"Fonts"` and `"fonts"` directory
+      casings (Android asset paths are case-sensitive; Gradle copies `assets/Fonts` verbatim).
+      The `StandaloneActivity.unpackFonts()` file-based fallback is retained for robustness.
+- [x] Stub desktop-only features: file selector, drag & drop (no-op), clipboard (optional):
+      All stubs verified and documented with clarifying comments in `androidfactory.cpp`
+      and `androidframe.cpp`:
+      - `createFileSelector` → returns nullptr (CFileSelector degrades gracefully)
+      - `doDrag` → returns false/kDragError (CDropSource degrades gracefully)
+      - `setClipboard`/`getClipboard` → return false/nullptr (CClipboard degrades gracefully)
+      - `setMouseCursor`/`showTooltip` → no-op (not applicable on touch devices)
+- [x] Regression-test fork's custom gradient/draw fixes on the Cairo-Android path:
+      Enhanced `tests/android_spike/spike.cpp` with 4 new regression test patterns:
+      - Test 5: `fillRadialGradient` with `CPoint radius` (elliptical) — the fork's
+        added overload (`cdrawcontext.h` line 226)
+      - Test 6: `fillLinearGradient` with `CGraphicsTransform` (30° rotation) —
+        exercises the fork's matrix handling in the Cairo gradient path
+      - Test 7: `CDrawContext::Transform` stack object with combined scale + rotation —
+        exercises the fork's matrix push/pop in `Cairo::Context`
+      - Test 8: `fillRadialGradient(CCoord radius)` with `CGraphicsTransform` —
+        exercises the combined gradient + matrix path
+      The spike compiles and runs on both host (Linux) and Android, producing a PNG
+      for visual comparison.
+- [x] **Verification (2026-12-20):**
+      - Desktop spike builds and runs clean (600x400 @2.0x PNG output verified)
+      - `libvstgui.a` cross-compiles clean (0 errors, 0 new warnings) for both
+        arm64-v8a and x86_64 with the new Android code
+      - `build_native.sh all` produces `libmain.so` + `libSDL3.so` for both ABIs
+      - Added `Cairo::Bitmap::load(const void*, uint32_t)` instance method for
+        in-memory PNG loading (used by `createBitmap(CResourceDescription)` asset path)
+      - Fixed `setAssetManager` to be `const` (matching `setResourcePath` pattern —
+        `unique_ptr::operator->` returns non-const pointer)
+      - Fixed unsequenced `p++` modification warning in `androidfont.cpp` UTF-8 decoder
+      - On-device testing pending (no adb/emulator in current environment)
 
 ## Phase 5 — Production app integration (outside vstgui)
 

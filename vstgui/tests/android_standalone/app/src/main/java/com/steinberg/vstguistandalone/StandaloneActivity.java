@@ -13,16 +13,22 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 
 /**
- * SDL3 standalone harness for the VSTGUI Android port (Phase 2).
+ * SDL3 standalone harness for the VSTGUI Android port (Phase 2+4).
  *
  * The native side (libmain.so, see app/src/main/cpp/standalone.cpp) creates an
  * SDL window, renders an animated VSTGUI scene through the Cairo backend into
  * a persistent image surface and presents dirty-rect updates via a streaming
  * GLES texture.
  *
- * This activity unpacks the bundled UI font into filesDir and passes that
- * directory to the native side as the VSTGUI resource path (argv[1]), where
- * AndroidFactory resolves Fonts/DejaVuSans.ttf.
+ * Phase 4: The native side now obtains the AAssetManager via SDL3's JNI API
+ * and sets it on the AndroidFactory. This allows fonts and other resources to
+ * be loaded directly from the APK assets/ directory via AAssetManager (no
+ * unpacking to internal storage needed).
+ *
+ * The unpackFonts() method below is retained as a fallback: it unpacks the
+ * bundled UI font into filesDir/Fonts/ so that AndroidFactory::resolveFontPath()
+ * can find it on the file system. This path is used when the AAssetManager
+ * is unavailable for any reason.
  */
 public class StandaloneActivity extends SDLActivity
 {

@@ -51,33 +51,68 @@ struct FontLibrary
 #if defined(__ANDROID__)
 	void scanAssets (AAssetManager* am)
 	{
-		AAssetDir* dir = AAssetManager_openDir (am, "fonts");
-		if (!dir)
-			return;
-		const char* name;
-		while ((name = AAssetDir_getNextFileName (dir)) != nullptr)
+		// Try both casings since Android asset paths are case-sensitive;
+		// Gradle projects typically use "Fonts" (capital F) but be robust.
+		for (const char* dir : {"Fonts", "fonts"})
 		{
-			auto path = std::string ("fonts/") + name;
-			if (path.size () < 5)
+			AAssetDir* assetDir = AAssetManager_openDir (am, dir);
+			if (!assetDir)
 				continue;
-			auto ext = path.substr (path.size () - 4);
-			if (ext != ".ttf" && ext != ".otf")
-				continue;
-			if (auto asset = AAssetManager_open (am, path.c_str (), AASSET_MODE_BUFFER))
+			const char* name;
+			while ((name = AAssetDir_getNextFileName (assetDir)) != nullptr)
 			{
-				FT_Face face;
+				auto path = std::string (dir) + "/" + name;
+				if (path.size () < 5)
+					continue;
+				auto ext = path.substr (path.size () - 4);
+				if (ext != ".ttf" && ext != ".otf")
+					continue;
+				if (auto asset = AAssetManager_open (am, path.c_str (), AASSET_MODE_BUFFER))
+				{
+					FT_Face face;
+					if (FT_New_Memory_Face (lib,
+											reinterpret_cast<const FT_Byte*> (AAsset_getBuffer (asset)),
+											AAsset_getLength (asset), 0, &face) == 0)
+					{
+						if (face->family_name)
+							families.insert (face->family_name);
+						FT_Done_Face (face);
+					}
+					AAsset_close (asset);
+				}
+			}
+			AAssetDir_close (assetDir);
+		}
+	}
+
+	/** Try to load a font face from the APK assets/ directory by font name.
+	 *  Tries "Fonts/<name>.ttf", "Fonts/<name>.otf", "fonts/<name>.ttf",
+	 *  "fonts/<name>.otf" in order. Returns nullptr if not found.
+	 */
+	FT_Face loadFaceFromAsset (const std::string& name, AAssetManager* am)
+	{
+		if (!am || name.empty ())
+			return nullptr;
+		for (const char* dir : {"Fonts", "fonts"})
+		{
+			for (const char* ext : {".ttf", ".otf"})
+			{
+				auto assetPath = std::string (dir) + "/" + name + ext;
+				auto asset = AAssetManager_open (am, assetPath.c_str (), AASSET_MODE_BUFFER);
+				if (!asset)
+					continue;
+				FT_Face face = nullptr;
 				if (FT_New_Memory_Face (lib,
 										reinterpret_cast<const FT_Byte*> (AAsset_getBuffer (asset)),
 										AAsset_getLength (asset), 0, &face) == 0)
 				{
-					if (face->family_name)
-						families.insert (face->family_name);
-					FT_Done_Face (face);
+					AAsset_close (asset);
+					return face; // caller must call FT_Done_Face
 				}
 				AAsset_close (asset);
 			}
 		}
-		AAssetDir_close (dir);
+		return nullptr;
 	}
 #endif
 
@@ -103,13 +138,25 @@ std::vector<uint32_t> utf8Sequence (UTF8StringPtr utf8)
 	{
 		uint32_t c;
 		if ((*p & 0x80) == 0)
-			c = *p++;
+		{
+			c = *p;
+			++p;
+		}
 		else if ((*p & 0xE0) == 0xC0 && p[1])
-			c = ((*p++ & 0x1F) << 6) | (*p++ & 0x3F);
+		{
+			c = ((*p & 0x1F) << 6) | (p[1] & 0x3F);
+			p += 2;
+		}
 		else if ((*p & 0xF0) == 0xE0 && p[1] && p[2])
-			c = ((*p++ & 0x0F) << 12) | ((*p++ & 0x3F) << 6) | (*p++ & 0x3F);
+		{
+			c = ((*p & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F);
+			p += 3;
+		}
 		else if ((*p & 0xF8) == 0xF0 && p[1] && p[2] && p[3])
-			c = ((*p++ & 0x07) << 18) | ((*p++ & 0x3F) << 12) | ((*p++ & 0x3F) << 6) | (*p++ & 0x3F);
+		{
+			c = ((*p & 0x07) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) | (p[3] & 0x3F);
+			p += 4;
+		}
 		else
 		{
 			++p;
@@ -146,14 +193,40 @@ AndroidFont::AndroidFont (UTF8StringPtr name, const CCoord& size, const int32_t&
 	if (!lib.lib)
 		return;
 
+	// 1. Try file-based font resolution (via AndroidFactory::resolveFontPath)
 	std::string path;
 	if (auto factory = getPlatformFactory ().asAndroidFactory ())
 		path = factory->resolveFontPath (name);
-	if (path.empty ())
-		return;
 
-	if (FT_New_Face (lib.lib, path.c_str (), 0, &impl->face) != 0)
+	if (!path.empty ())
+	{
+		if (FT_New_Face (lib.lib, path.c_str (), 0, &impl->face) != 0)
+			return;
+	}
+#if defined(__ANDROID__)
+	else
+	{
+		// 2. Fallback: load font face directly from the APK assets/ directory
+		//    via FreeType's memory API (FT_New_Memory_Face). This avoids the
+		//    need to unpack font files to internal storage.
+		if (auto factory = getPlatformFactory ().asAndroidFactory ())
+		{
+			if (auto am = static_cast<AAssetManager*> (factory->getAssetManager ()))
+			{
+				impl->face = lib.loadFaceFromAsset (name ? name : "", am);
+				if (!impl->face)
+					return;
+			}
+			else
+				return;
+		}
+		else
+			return;
+	}
+#else
+	else
 		return;
+#endif
 
 	FT_Select_Charmap (impl->face, FT_ENCODING_UNICODE);
 	impl->faceHandle = cairo_ft_font_face_create_for_ft_face (impl->face, 0);

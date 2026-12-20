@@ -237,6 +237,27 @@ bool Bitmap::load (UTF8StringPtr absolutePath)
 }
 
 //-----------------------------------------------------------------------------
+bool Bitmap::load (const void* ptr, uint32_t memSize)
+{
+	if (!ptr || memSize == 0)
+		return false;
+	CairoBitmapPrivate::PNGMemoryReader reader (reinterpret_cast<const uint8_t*> (ptr), memSize);
+	if (auto s = reader.create ())
+	{
+		if (cairo_surface_status (s) != CAIRO_STATUS_SUCCESS)
+		{
+			cairo_surface_destroy (s);
+			return false;
+		}
+		surface.assign (s);
+		size.x = cairo_image_surface_get_width (surface);
+		size.y = cairo_image_surface_get_height (surface);
+		return true;
+	}
+	return false;
+}
+
+//-----------------------------------------------------------------------------
 const CPoint& Bitmap::getSize () const
 {
 	return size;

@@ -30,6 +30,7 @@
 #define SDL_MAIN_USE_CALLBACKS
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <SDL3/SDL_system.h>
 
 #include <algorithm>
 #include <cmath>
@@ -51,6 +52,11 @@
 #include "lib/cgraphicspath.h"
 #include "lib/controls/ctextedit.h"
 #include "lib/events.h"
+
+#if defined(__ANDROID__)
+#include <jni.h>
+#include <android/asset_manager_jni.h>
+#endif
 
 #if !VSTGUI_TOUCH_EVENT_HANDLING
 #error "android_standalone requires VSTGUI_TOUCH_EVENT_HANDLING"
@@ -686,9 +692,32 @@ extern "C" SDL_AppResult SDL_AppInit (void** appstate, int argc, char* argv[])
 	if (auto factory = getPlatformFactory ().asAndroidFactory ())
 	{
 		if (resourcePath)
-		factory->setResourcePath (resourcePath);
+			factory->setResourcePath (resourcePath);
 		else
-		SDL_Log ("no resource path passed - fonts may not resolve");
+			SDL_Log ("no resource path passed - fonts may not resolve");
+
+#if defined(__ANDROID__)
+		// Set the AAssetManager so the factory can load resources and fonts
+		// directly from the APK assets/ directory (no unpacking needed).
+		if (auto env = static_cast<JNIEnv*> (SDL_GetAndroidJNIEnv ()))
+		{
+			if (auto activity = static_cast<jobject> (SDL_GetAndroidActivity ()))
+			{
+				auto activityClass = env->GetObjectClass (activity);
+				auto getAssetsMethod = env->GetMethodID (
+					activityClass, "getAssets", "()Landroid/content/res/AssetManager;");
+				if (getAssetsMethod)
+				{
+					auto assetManagerObj = env->CallObjectMethod (activity, getAssetsMethod);
+					if (auto am = AAssetManager_fromJava (env, assetManagerObj))
+					{
+						factory->setAssetManager (am);
+						SDL_Log ("AAssetManager set - assets/ available for direct loading");
+					}
+				}
+			}
+		}
+#endif
 	}
 	// global default fonts (kNormalFont & friends) - required by control
 	// constructors (CParamDisplay); same as VSTGUI::init() on desktop

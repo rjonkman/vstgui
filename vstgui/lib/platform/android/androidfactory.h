@@ -144,9 +144,16 @@ public:
 
 #if defined(__ANDROID__)
 	/** Set the Android asset manager (called by the host JNI layer at init). */
-	void setAssetManager (void* assetManager);
+	void setAssetManager (void* assetManager) const;
 	/** Get the Android asset manager or nullptr. */
 	void* getAssetManager () const;
+
+	/** Read an asset from the APK assets/ directory into a memory buffer.
+	 *  @param assetName  path relative to assets/ (e.g. "Fonts/DejaVuSans.ttf")
+	 *  @param buffer     output buffer (cleared before reading)
+	 *  @return true on success
+	 */
+	bool loadAssetToMemory (const std::string& assetName, std::vector<uint8_t>& buffer) const;
 #endif
 
 private:

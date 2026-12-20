@@ -10,6 +10,8 @@
 #include "../iplatformopenglview.h"
 #include "../iplatformviewlayer.h"
 
+#include <android/log.h>
+
 //------------------------------------------------------------------------
 namespace VSTGUI {
 
@@ -305,6 +307,12 @@ void AndroidFrame::postEvent (Event& event)
 void AndroidFrame::postTouchEvent (ITouchEvent& event)
 {
 	#if VSTGUI_TOUCH_EVENT_HANDLING
+	for (const auto& e : event)
+		__android_log_print (ANDROID_LOG_INFO, "EDRUMIN-DBG",
+			"postTouchEvent: id=%d state=%d loc=(%.1f,%.1f) target=%s taps=%u",
+			e.first, static_cast<int> (e.second.state), e.second.location.x,
+			e.second.location.y, e.second.target ? "set" : "null",
+			e.second.tapCount);
 	frame->platformOnTouchEvent (event);
 	#endif
 }
